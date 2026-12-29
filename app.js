@@ -10,6 +10,9 @@ const ui = {
   echoToggle: document.getElementById("echoToggle"),
   limiterToggle: document.getElementById("limiterToggle"),
   mediaOutToggle: document.getElementById("mediaOutToggle"),
+  gateToggle: document.getElementById("gateToggle"),
+  gateRange: document.getElementById("gateRange"),
+  gateValue: document.getElementById("gateValue"),
   outAudio: document.getElementById("outAudio"),
   hint: document.getElementById("hintText"),
 };
@@ -17,10 +20,12 @@ const ui = {
 let audioCtx = null;
 let stream = null;
 let sourceNode = null;
+let gateGainNode = null;
 let gainNode = null;
 let limiterNode = null;
 let analyserNode = null;
 let mediaDestNode = null;
+let lastOpenAt = 0;
 let meterRaf = null;
 let wakeLock = null;
 let isRunning = false;
@@ -59,27 +64,31 @@ async function refreshMicList() {
 }
 
 function connectAudioGraph() {
-  if (!sourceNode || !gainNode || !limiterNode || !analyserNode || !audioCtx) return;
+  if (!sourceNode || !gateGainNode || !gainNode || !limiterNode || !analyserNode || !audioCtx) return;
   sourceNode.disconnect();
+  analyserNode.disconnect();
+  gateGainNode.disconnect();
   gainNode.disconnect();
   limiterNode.disconnect();
-  analyserNode.disconnect();
 
-  sourceNode.connect(gainNode);
+  sourceNode.connect(analyserNode);
+  analyserNode.connect(gateGainNode);
+  gateGainNode.connect(gainNode);
+
+  let tail = gainNode;
   if (ui.limiterToggle.checked) {
     gainNode.connect(limiterNode);
-    limiterNode.connect(analyserNode);
-  } else {
-    gainNode.connect(analyserNode);
+    tail = limiterNode;
   }
+
   if (ui.mediaOutToggle.checked && mediaDestNode) {
-    analyserNode.connect(mediaDestNode);
+    tail.connect(mediaDestNode);
     ui.outAudio.srcObject = mediaDestNode.stream;
     ui.outAudio.play().catch(() => {});
   } else {
     ui.outAudio.pause();
     ui.outAudio.srcObject = null;
-    analyserNode.connect(audioCtx.destination);
+    tail.connect(audioCtx.destination);
   }
 }
 
@@ -95,6 +104,17 @@ function startMeter() {
     }
     const rms = Math.sqrt(sum / data.length);
     const pct = isMuted ? 0 : Math.min(100, Math.round(rms * 240));
+    if (gateGainNode && audioCtx) {
+      if (!ui.gateToggle.checked) {
+        gateGainNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.015);
+      } else {
+        const threshold = Number(ui.gateRange.value);
+        const now = performance.now();
+        if (pct >= threshold) lastOpenAt = now;
+        const isOpen = now - lastOpenAt < 220;
+        gateGainNode.gain.setTargetAtTime(isOpen ? 1 : 0, audioCtx.currentTime, isOpen ? 0.01 : 0.04);
+      }
+    }
     ui.levelBar.style.width = `${pct}%`;
     ui.levelText.textContent = `${pct}%`;
     meterRaf = requestAnimationFrame(loop);
@@ -142,6 +162,8 @@ async function startMegaphone() {
 
     stream = await navigator.mediaDevices.getUserMedia(constraints);
     sourceNode = audioCtx.createMediaStreamSource(stream);
+    gateGainNode = audioCtx.createGain();
+    gateGainNode.gain.value = ui.gateToggle.checked ? 0 : 1;
     gainNode = audioCtx.createGain();
     limiterNode = audioCtx.createDynamicsCompressor();
     limiterNode.threshold.value = -6;
@@ -183,11 +205,12 @@ function stopMegaphone() {
     stream = null;
   }
   if (sourceNode) sourceNode.disconnect();
+  if (gateGainNode) gateGainNode.disconnect();
   if (gainNode) gainNode.disconnect();
   if (limiterNode) limiterNode.disconnect();
   if (analyserNode) analyserNode.disconnect();
   if (ui.outAudio) { ui.outAudio.pause(); ui.outAudio.srcObject = null; }
-  sourceNode = gainNode = limiterNode = analyserNode = mediaDestNode = null;
+  sourceNode = gateGainNode = gainNode = limiterNode = analyserNode = mediaDestNode = null;
   releaseWakeLock();
 
   ui.levelBar.style.width = "0%";
@@ -212,6 +235,9 @@ ui.muteBtn.addEventListener("click", () => {
 ui.gainRange.addEventListener("input", updateGain);
 ui.limiterToggle.addEventListener("change", connectAudioGraph);
 ui.mediaOutToggle.addEventListener("change", connectAudioGraph);
+ui.gateRange.addEventListener("input", () => {
+  ui.gateValue.textContent = `${ui.gateRange.value}%`;
+});
 ui.micSelect.addEventListener("change", async () => { if (isRunning) { stopMegaphone(); await startMegaphone(); } });
 ui.echoToggle.addEventListener("change", async () => { if (isRunning) { stopMegaphone(); await startMegaphone(); } });
 
