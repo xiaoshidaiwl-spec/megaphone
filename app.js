@@ -26,6 +26,7 @@ let limiterNode = null;
 let analyserNode = null;
 let mediaDestNode = null;
 let lastOpenAt = 0;
+let gateOpen = true;
 let meterRaf = null;
 let wakeLock = null;
 let isRunning = false;
@@ -106,13 +107,19 @@ function startMeter() {
     const pct = isMuted ? 0 : Math.min(100, Math.round(rms * 240));
     if (gateGainNode && audioCtx) {
       if (!ui.gateToggle.checked) {
+        gateOpen = true;
         gateGainNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.015);
       } else {
-        const threshold = Number(ui.gateRange.value);
+        const openThreshold = Number(ui.gateRange.value);
+        const closeThreshold = Math.max(1, openThreshold * 0.6);
         const now = performance.now();
-        if (pct >= threshold) lastOpenAt = now;
-        const isOpen = now - lastOpenAt < 220;
-        gateGainNode.gain.setTargetAtTime(isOpen ? 1 : 0, audioCtx.currentTime, isOpen ? 0.01 : 0.04);
+        if (pct >= openThreshold || (gateOpen && pct >= closeThreshold)) {
+          lastOpenAt = now;
+          gateOpen = true;
+        } else if (now - lastOpenAt >= 450) {
+          gateOpen = false;
+        }
+        gateGainNode.gain.setTargetAtTime(gateOpen ? 1 : 0, audioCtx.currentTime, gateOpen ? 0.015 : 0.08);
       }
     }
     ui.levelBar.style.width = `${pct}%`;
