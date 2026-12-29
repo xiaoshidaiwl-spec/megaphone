@@ -9,6 +9,8 @@ const ui = {
   micSelect: document.getElementById("micSelect"),
   echoToggle: document.getElementById("echoToggle"),
   limiterToggle: document.getElementById("limiterToggle"),
+  mediaOutToggle: document.getElementById("mediaOutToggle"),
+  outAudio: document.getElementById("outAudio"),
   hint: document.getElementById("hintText"),
 };
 
@@ -18,6 +20,7 @@ let sourceNode = null;
 let gainNode = null;
 let limiterNode = null;
 let analyserNode = null;
+let mediaDestNode = null;
 let meterRaf = null;
 let wakeLock = null;
 let isRunning = false;
@@ -69,7 +72,15 @@ function connectAudioGraph() {
   } else {
     gainNode.connect(analyserNode);
   }
-  analyserNode.connect(audioCtx.destination);
+  if (ui.mediaOutToggle.checked && mediaDestNode) {
+    analyserNode.connect(mediaDestNode);
+    ui.outAudio.srcObject = mediaDestNode.stream;
+    ui.outAudio.play().catch(() => {});
+  } else {
+    ui.outAudio.pause();
+    ui.outAudio.srcObject = null;
+    analyserNode.connect(audioCtx.destination);
+  }
 }
 
 function startMeter() {
@@ -140,6 +151,7 @@ async function startMegaphone() {
     limiterNode.release.value = 0.12;
     analyserNode = audioCtx.createAnalyser();
     analyserNode.fftSize = 512;
+    mediaDestNode = audioCtx.createMediaStreamDestination();
 
     isRunning = true;
     isMuted = false;
@@ -174,7 +186,8 @@ function stopMegaphone() {
   if (gainNode) gainNode.disconnect();
   if (limiterNode) limiterNode.disconnect();
   if (analyserNode) analyserNode.disconnect();
-  sourceNode = gainNode = limiterNode = analyserNode = null;
+  if (ui.outAudio) { ui.outAudio.pause(); ui.outAudio.srcObject = null; }
+  sourceNode = gainNode = limiterNode = analyserNode = mediaDestNode = null;
   releaseWakeLock();
 
   ui.levelBar.style.width = "0%";
@@ -198,6 +211,7 @@ ui.muteBtn.addEventListener("click", () => {
 });
 ui.gainRange.addEventListener("input", updateGain);
 ui.limiterToggle.addEventListener("change", connectAudioGraph);
+ui.mediaOutToggle.addEventListener("change", connectAudioGraph);
 ui.micSelect.addEventListener("change", async () => { if (isRunning) { stopMegaphone(); await startMegaphone(); } });
 ui.echoToggle.addEventListener("change", async () => { if (isRunning) { stopMegaphone(); await startMegaphone(); } });
 

@@ -52,8 +52,13 @@
         <span>防爆音限幅保护</span>
         <input id="limiterToggle" type="checkbox" checked />
       </label>
+      <label class="switch-row">
+        <span>蓝牙兼容输出（媒体通道）</span>
+        <input id="mediaOutToggle" type="checkbox" checked />
+      </label>
     </section>
 
+    <audio id="outAudio" playsinline autoplay></audio>
     <p id="hintText" class="hint">提示：先连接蓝牙音响，再点击“开始扩音”。请将麦克风远离音响以免啸叫。</p>
   </main>
   <script src="app.js"></script>
