@@ -8,6 +8,8 @@ const ui = {
   gainValue: document.getElementById("gainValue"),
   micSelect: document.getElementById("micSelect"),
   echoToggle: document.getElementById("echoToggle"),
+  noiseToggle: document.getElementById("noiseToggle"),
+  highpassToggle: document.getElementById("highpassToggle"),
   limiterToggle: document.getElementById("limiterToggle"),
   mediaOutToggle: document.getElementById("mediaOutToggle"),
   gateToggle: document.getElementById("gateToggle"),
@@ -20,6 +22,7 @@ const ui = {
 let audioCtx = null;
 let stream = null;
 let sourceNode = null;
+let highpassNode = null;
 let gateGainNode = null;
 let gainNode = null;
 let limiterNode = null;
@@ -27,6 +30,42 @@ let analyserNode = null;
 let mediaDestNode = null;
 let lastOpenAt = 0;
 let gateOpen = true;
+let lastAppliedGate = null;
+const SETTINGS_KEY = "megaphone_settings_v1";
+
+function saveSettings() {
+  try {
+    const data = {
+      gain: ui.gainRange.value,
+      echo: ui.echoToggle.checked,
+      noise: ui.noiseToggle.checked,
+      highpass: ui.highpassToggle.checked,
+      limiter: ui.limiterToggle.checked,
+      mediaOut: ui.mediaOutToggle.checked,
+      gate: ui.gateToggle.checked,
+      gateRange: ui.gateRange.value,
+    };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(data));
+  } catch {}
+}
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    if (d.gain !== undefined) ui.gainRange.value = d.gain;
+    if (typeof d.echo === "boolean") ui.echoToggle.checked = d.echo;
+    if (typeof d.noise === "boolean") ui.noiseToggle.checked = d.noise;
+    if (typeof d.highpass === "boolean") ui.highpassToggle.checked = d.highpass;
+    if (typeof d.limiter === "boolean") ui.limiterToggle.checked = d.limiter;
+    if (typeof d.mediaOut === "boolean") ui.mediaOutToggle.checked = d.mediaOut;
+    if (typeof d.gate === "boolean") ui.gateToggle.checked = d.gate;
+    if (d.gateRange !== undefined) ui.gateRange.value = d.gateRange;
+  } catch {}
+  ui.gainValue.textContent = `${ui.gainRange.value}%`;
+  ui.gateValue.textContent = `${ui.gateRange.value}%`;
+}
 let meterRaf = null;
 let wakeLock = null;
 let isRunning = false;
@@ -65,14 +104,20 @@ async function refreshMicList() {
 }
 
 function connectAudioGraph() {
-  if (!sourceNode || !gateGainNode || !gainNode || !limiterNode || !analyserNode || !audioCtx) return;
+  if (!sourceNode || !highpassNode || !gateGainNode || !gainNode || !limiterNode || !analyserNode || !audioCtx) return;
   sourceNode.disconnect();
+  highpassNode.disconnect();
   analyserNode.disconnect();
   gateGainNode.disconnect();
   gainNode.disconnect();
   limiterNode.disconnect();
 
-  sourceNode.connect(analyserNode);
+  if (ui.highpassToggle.checked) {
+    sourceNode.connect(highpassNode);
+    highpassNode.connect(analyserNode);
+  } else {
+    sourceNode.connect(analyserNode);
+  }
   analyserNode.connect(gateGainNode);
   gateGainNode.connect(gainNode);
 
@@ -85,7 +130,9 @@ function connectAudioGraph() {
   if (ui.mediaOutToggle.checked && mediaDestNode) {
     tail.connect(mediaDestNode);
     ui.outAudio.srcObject = mediaDestNode.stream;
-    ui.outAudio.play().catch(() => {});
+    ui.outAudio.play().catch(() => {
+      ui.hint.textContent = "媒体输出被浏览器暂停，请点一下“停止扩音”后重新开始。";
+    });
   } else {
     ui.outAudio.pause();
     ui.outAudio.srcObject = null;
@@ -106,10 +153,8 @@ function startMeter() {
     const rms = Math.sqrt(sum / data.length);
     const pct = isMuted ? 0 : Math.min(100, Math.round(rms * 240));
     if (gateGainNode && audioCtx) {
-      if (!ui.gateToggle.checked) {
-        gateOpen = true;
-        gateGainNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.015);
-      } else {
+      let targetOpen = true;
+      if (ui.gateToggle.checked) {
         const openThreshold = Number(ui.gateRange.value);
         const closeThreshold = Math.max(1, openThreshold * 0.6);
         const now = performance.now();
@@ -119,7 +164,13 @@ function startMeter() {
         } else if (now - lastOpenAt >= 450) {
           gateOpen = false;
         }
-        gateGainNode.gain.setTargetAtTime(gateOpen ? 1 : 0, audioCtx.currentTime, gateOpen ? 0.015 : 0.08);
+        targetOpen = gateOpen;
+      } else {
+        gateOpen = true;
+      }
+      if (lastAppliedGate !== targetOpen) {
+        lastAppliedGate = targetOpen;
+        gateGainNode.gain.setTargetAtTime(targetOpen ? 1 : 0, audioCtx.currentTime, targetOpen ? 0.015 : 0.08);
       }
     }
     ui.levelBar.style.width = `${pct}%`;
@@ -161,7 +212,7 @@ async function startMegaphone() {
       audio: {
         ...(selectedId ? { deviceId: { exact: selectedId } } : {}),
         echoCancellation: ui.echoToggle.checked,
-        noiseSuppression: false,
+        noiseSuppression: ui.noiseToggle.checked,
         autoGainControl: false,
       },
       video: false,
@@ -169,8 +220,15 @@ async function startMegaphone() {
 
     stream = await navigator.mediaDevices.getUserMedia(constraints);
     sourceNode = audioCtx.createMediaStreamSource(stream);
+    highpassNode = audioCtx.createBiquadFilter();
+    highpassNode.type = "highpass";
+    highpassNode.frequency.value = 110;
+    highpassNode.Q.value = 0.7;
     gateGainNode = audioCtx.createGain();
-    gateGainNode.gain.value = ui.gateToggle.checked ? 0 : 1;
+    gateOpen = !ui.gateToggle.checked;
+    lastOpenAt = 0;
+    lastAppliedGate = gateOpen;
+    gateGainNode.gain.value = gateOpen ? 1 : 0;
     gainNode = audioCtx.createGain();
     limiterNode = audioCtx.createDynamicsCompressor();
     limiterNode.threshold.value = -6;
@@ -212,12 +270,16 @@ function stopMegaphone() {
     stream = null;
   }
   if (sourceNode) sourceNode.disconnect();
+  if (highpassNode) highpassNode.disconnect();
   if (gateGainNode) gateGainNode.disconnect();
   if (gainNode) gainNode.disconnect();
   if (limiterNode) limiterNode.disconnect();
   if (analyserNode) analyserNode.disconnect();
   if (ui.outAudio) { ui.outAudio.pause(); ui.outAudio.srcObject = null; }
-  sourceNode = gateGainNode = gainNode = limiterNode = analyserNode = mediaDestNode = null;
+  sourceNode = highpassNode = gateGainNode = gainNode = limiterNode = analyserNode = mediaDestNode = null;
+  lastOpenAt = 0;
+  gateOpen = true;
+  lastAppliedGate = null;
   releaseWakeLock();
 
   ui.levelBar.style.width = "0%";
@@ -239,14 +301,18 @@ ui.muteBtn.addEventListener("click", () => {
   ui.muteBtn.classList.toggle("muted", isMuted);
   setStatus(isMuted ? "已静音" : "扩音中", isMuted ? "muted" : "live");
 });
-ui.gainRange.addEventListener("input", updateGain);
-ui.limiterToggle.addEventListener("change", connectAudioGraph);
-ui.mediaOutToggle.addEventListener("change", connectAudioGraph);
+ui.gainRange.addEventListener("input", () => { updateGain(); saveSettings(); });
+ui.highpassToggle.addEventListener("change", () => { connectAudioGraph(); saveSettings(); });
+ui.limiterToggle.addEventListener("change", () => { connectAudioGraph(); saveSettings(); });
+ui.mediaOutToggle.addEventListener("change", () => { connectAudioGraph(); saveSettings(); });
+ui.gateToggle.addEventListener("change", () => { lastAppliedGate = null; saveSettings(); });
 ui.gateRange.addEventListener("input", () => {
   ui.gateValue.textContent = `${ui.gateRange.value}%`;
+  saveSettings();
 });
 ui.micSelect.addEventListener("change", async () => { if (isRunning) { stopMegaphone(); await startMegaphone(); } });
-ui.echoToggle.addEventListener("change", async () => { if (isRunning) { stopMegaphone(); await startMegaphone(); } });
+ui.echoToggle.addEventListener("change", async () => { saveSettings(); if (isRunning) { stopMegaphone(); await startMegaphone(); } });
+ui.noiseToggle.addEventListener("change", async () => { saveSettings(); if (isRunning) { stopMegaphone(); await startMegaphone(); } });
 
 navigator.mediaDevices?.addEventListener?.("devicechange", refreshMicList);
 document.addEventListener("visibilitychange", async () => {
@@ -255,4 +321,5 @@ document.addEventListener("visibilitychange", async () => {
     await requestWakeLock();
   }
 });
+loadSettings();
 refreshMicList();
