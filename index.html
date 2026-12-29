@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="扩音器" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>蓝牙扩音器</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <h1>蓝牙扩音器</h1>
+      <span id="statusBadge" class="badge idle">未启动</span>
+    </header>
+
+    <section class="panel meter-panel">
+      <div class="row-between">
+        <span>输入电平</span>
+        <span id="levelText" class="mono">0%</span>
+      </div>
+      <div class="meter-track"><div id="levelBar" class="meter-fill"></div></div>
+    </section>
+
+    <section class="panel controls-panel">
+      <button id="toggleBtn" class="btn-main" type="button">开始扩音</button>
+      <button id="muteBtn" class="btn-mute" type="button" disabled>一键静音</button>
+    </section>
+
+    <section class="panel settings-panel">
+      <div class="field">
+        <div class="row-between">
+          <label for="gainRange">扩音增益（音量放大）</label>
+          <span id="gainValue" class="mono">150%</span>
+        </div>
+        <input id="gainRange" type="range" min="0" max="300" step="5" value="150" />
+      </div>
+      <div class="field">
+        <label for="micSelect">麦克风输入设备</label>
+        <select id="micSelect"><option value="">默认麦克风</option></select>
+      </div>
+      <label class="switch-row">
+        <span>回声消除（防啸叫，略影响音质）</span>
+        <input id="echoToggle" type="checkbox" checked />
+      </label>
+      <label class="switch-row">
+        <span>防爆音限幅保护</span>
+        <input id="limiterToggle" type="checkbox" checked />
+      </label>
+    </section>
+
+    <p id="hintText" class="hint">提示：先连接蓝牙音响，再点击“开始扩音”。请将麦克风远离音响以免啸叫。</p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
